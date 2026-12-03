@@ -3408,7 +3408,94 @@ pub mod test {
             .save(&persister)
             .expect_err("transient response should error");
 
-        assert!(err.api_error_ref().is_some());
+        let api_error = err.api_error_ref().expect("rejection should carry an api error");
+        assert!(!api_error.is_ohttp_decapsulation_failure());
+        assert_events(&persister, &[], false);
+        Ok(())
+    }
+
+    /// A right-sized response that fails OHTTP decapsulation, as a relay could
+    /// return in place of the directory's response.
+    fn undecapsulatable_response() -> Vec<u8> {
+        vec![0u8; crate::directory::ENCAPSULATED_MESSAGE_BYTES]
+    }
+
+    #[test]
+    fn undecapsulatable_response_to_poll_is_transient() -> Result<(), BoxError> {
+        let receiver = receiver(Initialized {});
+        let (_, ctx) = receiver.create_poll_request(EXAMPLE_URL)?;
+        let persister = InMemoryPersister::<SessionEvent>::default();
+
+        let err = receiver
+            .process_response(&undecapsulatable_response(), ctx)
+            .save(&persister)
+            .expect_err("response should be rejected");
+
+        assert!(err.is_transient());
+        let api_error = err.api_error_ref().expect("rejection should carry an api error");
+        assert!(api_error.is_ohttp_decapsulation_failure());
+        assert_events(&persister, &[], false);
+        Ok(())
+    }
+
+    #[test]
+    fn directory_server_error_to_poll_is_transient() -> Result<(), BoxError> {
+        let receiver = receiver(Initialized {});
+        let (req, ctx) = receiver.create_poll_request(EXAMPLE_URL)?;
+        let response = ohttp_response_for(&req.body, http::StatusCode::INTERNAL_SERVER_ERROR);
+        let persister = InMemoryPersister::<SessionEvent>::default();
+
+        let err = receiver
+            .process_response(&response, ctx)
+            .save(&persister)
+            .expect_err("response should be rejected");
+
+        assert!(err.is_transient());
+        let api_error = err.api_error_ref().expect("rejection should carry an api error");
+        assert!(!api_error.is_ohttp_decapsulation_failure());
+        assert_events(&persister, &[], false);
+        Ok(())
+    }
+
+    #[test]
+    fn undecapsulatable_response_to_payjoin_proposal_is_transient() -> Result<(), BoxError> {
+        let psbt_context = PsbtContext {
+            original_psbt: PARSED_ORIGINAL_PSBT.clone(),
+            payjoin_psbt: PARSED_PAYJOIN_PROPOSAL.clone(),
+        };
+        let proposal = receiver(PayjoinProposal { psbt_context });
+        let (_, ctx) = proposal.create_post_request(EXAMPLE_URL)?;
+        let persister = InMemoryPersister::<SessionEvent>::default();
+
+        let err = proposal
+            .process_response(&undecapsulatable_response(), ctx)
+            .save(&persister)
+            .expect_err("response should be rejected");
+
+        assert!(err.is_transient());
+        let api_error = err.api_error_ref().expect("rejection should carry an api error");
+        assert!(api_error.is_ohttp_decapsulation_failure());
+        assert_events(&persister, &[], false);
+        Ok(())
+    }
+
+    #[test]
+    fn undecapsulatable_response_to_error_reply_is_transient() -> Result<(), BoxError> {
+        let receiver = receiver(HasReplyableError {
+            error_reply: mock_err(),
+            fallback_tx: Some(mock_fallback_tx()),
+        });
+        let (_, ctx) = receiver.create_error_request(EXAMPLE_URL)?;
+        let persister = InMemoryPersister::<SessionEvent>::default();
+
+        let err = receiver
+            .process_error_response(&undecapsulatable_response(), ctx)
+            .save(&persister)
+            .expect_err("response should be rejected");
+
+        assert!(err.is_transient());
+        let api_error = err.api_error_ref().expect("rejection should carry an api error");
+        assert!(api_error.is_ohttp_decapsulation_failure());
         assert_events(&persister, &[], false);
         Ok(())
     }

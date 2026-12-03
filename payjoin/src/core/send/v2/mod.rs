@@ -787,6 +787,102 @@ mod test {
         Ok(())
     }
 
+    /// Encapsulate an empty bhttp response with `status`, as the directory's
+    /// gateway would in response to `req_body`.
+    fn ohttp_response_for(req_body: &[u8], status: http::StatusCode) -> Vec<u8> {
+        let server = payjoin_test_utils::ohttp_server();
+        let (_, probe_response) = server.decapsulate(req_body).expect("request should decapsulate");
+        let response_overhead =
+            probe_response.encapsulate(&[]).expect("probe should encrypt").len();
+
+        let (_, server_response) =
+            server.decapsulate(req_body).expect("request should decapsulate again");
+        let mut bhttp_response =
+            vec![0u8; crate::directory::ENCAPSULATED_MESSAGE_BYTES - response_overhead];
+        bhttp::Message::response(
+            bhttp::StatusCode::try_from(status.as_u16()).expect("status should be valid"),
+        )
+        .write_bhttp(bhttp::Mode::KnownLength, &mut bhttp_response.as_mut_slice())
+        .expect("BHTTP response should encode");
+        server_response.encapsulate(&bhttp_response).expect("response should encrypt")
+    }
+
+    fn assert_nothing_persisted(persister: &InMemoryPersister<SessionEvent>) {
+        let inner = persister.inner.lock().expect("Shouldn't be poisoned");
+        assert!(inner.events.is_empty());
+        assert!(!inner.is_closed);
+    }
+
+    /// A right-sized response that fails OHTTP decapsulation, as a relay could
+    /// return in place of the directory's response.
+    fn undecapsulatable_response() -> Vec<u8> {
+        vec![0u8; crate::directory::ENCAPSULATED_MESSAGE_BYTES]
+    }
+
+    #[test]
+    fn undecapsulatable_response_to_original_psbt_is_transient() -> Result<(), BoxError> {
+        let expiration = Time::from_now(Duration::from_secs(60))?;
+        let sender = create_sender_context(expiration)?;
+        let (_, ctx) = sender.create_v2_post_request(EXAMPLE_URL)?;
+        let persister = InMemoryPersister::default();
+
+        let err = sender
+            .process_response(&undecapsulatable_response(), ctx)
+            .save(&persister)
+            .expect_err("response should be rejected");
+
+        assert!(err.is_transient());
+        let api_error = err.api_error_ref().expect("rejection should carry an api error");
+        assert!(api_error.is_ohttp_decapsulation_failure());
+        assert_nothing_persisted(&persister);
+        Ok(())
+    }
+
+    #[test]
+    fn undecapsulatable_response_to_poll_is_transient() -> Result<(), BoxError> {
+        let expiration = Time::from_now(Duration::from_secs(60))?;
+        let sender = Sender {
+            state: PollingForProposal,
+            session_context: create_sender_context(expiration)?.session_context,
+        };
+        let (_, ctx) = sender.create_poll_request(EXAMPLE_URL)?;
+        let persister = InMemoryPersister::default();
+
+        let err = sender
+            .process_response(&undecapsulatable_response(), ctx)
+            .save(&persister)
+            .expect_err("response should be rejected");
+
+        assert!(err.is_transient());
+        let api_error = err.api_error_ref().expect("rejection should carry an api error");
+        assert!(api_error.is_ohttp_decapsulation_failure());
+        assert_nothing_persisted(&persister);
+        Ok(())
+    }
+
+    #[test]
+    fn directory_server_error_to_poll_is_transient() -> Result<(), BoxError> {
+        let expiration = Time::from_now(Duration::from_secs(60))?;
+        let sender = Sender {
+            state: PollingForProposal,
+            session_context: create_sender_context(expiration)?.session_context,
+        };
+        let (req, ctx) = sender.create_poll_request(EXAMPLE_URL)?;
+        let response = ohttp_response_for(&req.body, http::StatusCode::INTERNAL_SERVER_ERROR);
+        let persister = InMemoryPersister::default();
+
+        let err = sender
+            .process_response(&response, ctx)
+            .save(&persister)
+            .expect_err("response should be rejected");
+
+        assert!(err.is_transient());
+        let api_error = err.api_error_ref().expect("rejection should carry an api error");
+        assert!(!api_error.is_ohttp_decapsulation_failure());
+        assert_nothing_persisted(&persister);
+        Ok(())
+    }
+
     #[test]
     #[allow(deprecated)]
     fn test_v2_sender_builder() {

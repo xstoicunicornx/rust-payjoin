@@ -578,16 +578,15 @@ mod tests {
     }
 
     /// A relay that answers with a correctly sized body it made up fails
-    /// OHTTP decapsulation, which aborts a real session, and counts against
-    /// the relay.
+    /// OHTTP decapsulation, which leaves a real session open to retry, and
+    /// counts against the relay.
     #[tokio::test]
     async fn forged_reply_counts_against_the_relay() {
         use payjoin::receive::v2::ReceiverBuilder;
 
         let forged =
             mock_relay("200 OK", vec![0u8; payjoin::directory::ENCAPSULATED_MESSAGE_BYTES]).await;
-        let honest = mock_relay("200 OK", vec![]).await;
-        let relays = [&forged, &honest];
+        let relays = [&forged];
         let tmp = tempfile::tempdir().expect("tempdir should be created");
         let (manager, db) = manager(&relays, tmp.path());
 
@@ -610,8 +609,7 @@ mod tests {
             .await
             .expect("an outcome should be returned");
 
-        assert!(matches!(outcome, RelayOutcome::Failed(e) if e.is_fatal()));
-        assert_eq!(honest.requests(), 0);
+        assert!(matches!(outcome, RelayOutcome::Transient(_, _)));
         assert_eq!(counts(&db, &forged), Some((0, 1)));
         let last_error = stats_for(&db, &forged).and_then(|s| s.last_error).unwrap_or_default();
         assert!(last_error.contains("Decapsulation"), "unexpected error: {last_error}");
