@@ -10,10 +10,10 @@
 //! the response inside the relay loop. A relay counts as successful only once
 //! the session has accepted its response. A relay that returns a 2xx with a
 //! truncated body, or one the session rejects transiently, is recorded as
-//! failing, and the next relay is tried. A fatal rejection also counts as a
-//! failure, since a relay can cause one by sending a body that fails OHTTP
-//! decapsulation. A request that every relay failed is handed back so the
-//! user can resume the session later.
+//! failing, and the next relay is tried. A fatal rejection counts as a
+//! success, since only a response that passed OHTTP decapsulation can be
+//! rejected fatally, and a relay cannot forge one. A request that every
+//! relay failed is handed back so the user can resume the session later.
 //!
 //! Directories that fail are excluded from future selections for the lifetime
 //! of the [`MailroomManager`].
@@ -68,7 +68,7 @@ impl MailroomManager {
     /// A relay fails when the HTTP request fails, the body cannot be read, or
     /// the session rejects the response transiently, and the next relay is
     /// tried. A fatal rejection stops, since the session has already persisted
-    /// it, and counts as a failure for the relay. When every relay fails,
+    /// it, and counts as a success for the relay. When every relay fails,
     /// returns [`RelayOutcome::Transient`] with the reason, to be retried
     /// later. Returns an error only if building the request fails for a
     /// reason other than expiry, or if there are no relays.
@@ -116,15 +116,12 @@ impl MailroomManager {
                     state = current;
                     last_error = Some(anyhow!(message));
                 }
-                // A relay can cause a fatal rejection by sending a body of
-                // the right size that fails OHTTP decapsulation, which the
-                // library treats as fatal. A rejection from the directory or
-                // the other party lands on whichever relay was picked at
-                // random, so it spreads across the relays and does not single
-                // one out.
+                // Only a response that passed OHTTP decapsulation, which a
+                // relay cannot forge, can be rejected fatally, so the relay
+                // delivered what the directory sent.
                 Processed::Fatal(e) => {
                     tracing::debug!("Response via relay {relay} rejected fatally: {e}");
-                    self.record_relay_failure(&relay, &e);
+                    self.record_relay_success(&relay);
                     return Ok(RelayOutcome::Failed(e));
                 }
                 // A local database error says nothing about the relay.
@@ -557,7 +554,8 @@ mod tests {
     }
 
     /// A fatal rejection has already been persisted, so no other relay is
-    /// tried. A relay can cause a fatal rejection, so it counts as a failure.
+    /// tried. The relay delivered the directory's response, so it counts as a
+    /// success.
     #[tokio::test]
     async fn post_stops_at_a_fatal_rejection() {
         let fatal = mock_relay("200 OK", b"fatal".to_vec()).await;
@@ -573,7 +571,7 @@ mod tests {
 
         assert!(matches!(outcome, RelayOutcome::Failed(e) if e == "fatal rejection"));
         assert_eq!(good.requests(), 0);
-        assert_eq!(counts(&db, &fatal), Some((0, 1)));
+        assert_eq!(counts(&db, &fatal), Some((1, 0)));
         assert_eq!(counts(&db, &good), None);
     }
 
