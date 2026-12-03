@@ -24,13 +24,20 @@ pub(crate) const MAX_OHTTP_KEYS_BODY_LEN: usize = 1 + 2 + 65 + 2 + u16::MAX as u
 ///
 /// * `payjoin_directory`: The payjoin directory from which to fetch the ohttp keys.  This
 ///   directory stores and forwards payjoin client payloads.
+///
+/// An `https` directory may redirect the request, but only to another
+/// `https` URL.
 pub async fn fetch_ohttp_keys(
     ohttp_relay: impl IntoUrl,
     payjoin_directory: impl IntoUrl,
 ) -> Result<OhttpKeys, Error> {
     let ohttp_keys_url = payjoin_directory.into_url()?.join("/.well-known/ohttp-gateway")?;
     let proxy = Proxy::all(ohttp_relay.into_url()?.as_str())?;
-    let client = Client::builder().proxy(proxy).http1_only().build()?;
+    let client = Client::builder()
+        .proxy(proxy)
+        .http1_only()
+        .https_only(ohttp_keys_url.scheme() == "https")
+        .build()?;
     let res = client
         .get(ohttp_keys_url.as_str())
         .timeout(Duration::from_secs(10))
@@ -50,6 +57,9 @@ pub async fn fetch_ohttp_keys(
 ///   directory stores and forwards payjoin client payloads.
 ///
 /// * `cert_der`: The DER-encoded certificate to use for local HTTPS connections.
+///
+/// An `https` directory may redirect the request, but only to another
+/// `https` URL.
 #[cfg(feature = "_manual-tls")]
 pub async fn fetch_ohttp_keys_with_cert(
     ohttp_relay: impl IntoUrl,
@@ -63,6 +73,7 @@ pub async fn fetch_ohttp_keys_with_cert(
         .add_root_certificate(reqwest::tls::Certificate::from_der(cert_der)?)
         .proxy(proxy)
         .http1_only()
+        .https_only(ohttp_keys_url.scheme() == "https")
         .build()?;
     let res = client
         .get(ohttp_keys_url.as_str())
@@ -109,6 +120,27 @@ pub enum Error {
     /// Internal errors that should not be pattern matched by users
     #[doc(hidden)]
     Internal(InternalError),
+}
+
+impl Error {
+    /// Returns `true` if the payjoin directory answered, but not with a usable
+    /// OHTTP key configuration: the status code was not a success, the body
+    /// was too large, or the keys did not decode.
+    ///
+    /// For an `https` directory the request goes through the OHTTP relay in a
+    /// TLS tunnel to the directory, so the relay cannot change the response
+    /// and the directory sent it. The request does not follow a redirect from
+    /// an `https` directory to an `http` URL, so this holds after redirects.
+    /// For an `http` directory the relay forwards the request in the clear
+    /// and may have changed the response.
+    pub fn is_directory_response_error(&self) -> bool {
+        matches!(
+            self,
+            Self::UnexpectedStatusCode(_)
+                | Self::OhttpKeysBodyTooLarge(_)
+                | Self::Internal(InternalError(InternalErrorInner::InvalidOhttpKeys(_)))
+        )
+    }
 }
 
 #[derive(Debug)]
@@ -356,5 +388,21 @@ mod tests {
             ),
             "streamed body of exactly MAX_OHTTP_KEYS_BODY_LEN must not be rejected as oversized"
         );
+    }
+
+    #[tokio::test]
+    async fn test_directory_response_errors() {
+        let responses = [
+            mock_response(StatusCode::SERVICE_UNAVAILABLE, vec![]),
+            mock_response(StatusCode::OK, vec![1, 2, 3, 4]),
+            mock_response(StatusCode::OK, vec![0u8; MAX_OHTTP_KEYS_BODY_LEN + 1]),
+        ];
+        for response in responses {
+            let err = parse_ohttp_keys_response(response).await.expect_err("response is invalid");
+            assert!(err.is_directory_response_error(), "{err:?}");
+        }
+
+        let connection_error = Error::from(std::io::Error::other("connection reset"));
+        assert!(!connection_error.is_directory_response_error());
     }
 }
