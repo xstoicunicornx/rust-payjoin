@@ -683,7 +683,9 @@ mod test {
 
     use bitcoin::hex::FromHex;
     use bitcoin::Address;
-    use payjoin_test_utils::{BoxError, EXAMPLE_URL, PARSED_ORIGINAL_PSBT};
+    use payjoin_test_utils::{
+        ohttp_gateway_status_response, BoxError, EXAMPLE_URL, PARSED_ORIGINAL_PSBT,
+    };
 
     use super::*;
     use crate::persist::InMemoryPersister;
@@ -787,26 +789,6 @@ mod test {
         Ok(())
     }
 
-    /// Encapsulate an empty bhttp response with `status`, as the directory's
-    /// gateway would in response to `req_body`.
-    fn ohttp_response_for(req_body: &[u8], status: http::StatusCode) -> Vec<u8> {
-        let server = payjoin_test_utils::ohttp_server();
-        let (_, probe_response) = server.decapsulate(req_body).expect("request should decapsulate");
-        let response_overhead =
-            probe_response.encapsulate(&[]).expect("probe should encrypt").len();
-
-        let (_, server_response) =
-            server.decapsulate(req_body).expect("request should decapsulate again");
-        let mut bhttp_response =
-            vec![0u8; crate::directory::ENCAPSULATED_MESSAGE_BYTES - response_overhead];
-        bhttp::Message::response(
-            bhttp::StatusCode::try_from(status.as_u16()).expect("status should be valid"),
-        )
-        .write_bhttp(bhttp::Mode::KnownLength, &mut bhttp_response.as_mut_slice())
-        .expect("BHTTP response should encode");
-        server_response.encapsulate(&bhttp_response).expect("response should encrypt")
-    }
-
     fn assert_nothing_persisted(persister: &InMemoryPersister<SessionEvent>) {
         let inner = persister.inner.lock().expect("Shouldn't be poisoned");
         assert!(inner.events.is_empty());
@@ -868,7 +850,10 @@ mod test {
             session_context: create_sender_context(expiration)?.session_context,
         };
         let (req, ctx) = sender.create_poll_request(EXAMPLE_URL)?;
-        let response = ohttp_response_for(&req.body, http::StatusCode::INTERNAL_SERVER_ERROR);
+        let response = ohttp_gateway_status_response(
+            &req.body,
+            http::StatusCode::INTERNAL_SERVER_ERROR.as_u16(),
+        );
         let persister = InMemoryPersister::default();
 
         let err = sender

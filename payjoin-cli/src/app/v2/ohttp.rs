@@ -331,16 +331,7 @@ mod tests {
     /// encapsulated response that has `status` and no content.
     async fn mock_gateway_relay(status: u16) -> MockRelay {
         mock_relay_with(move |request| {
-            let server = payjoin_test_utils::ohttp_server();
-            let (_, probe) = server.decapsulate(request).expect("request should decapsulate");
-            let overhead = probe.encapsulate(&[]).expect("probe should encapsulate").len();
-            let (_, response) = server.decapsulate(request).expect("request should decapsulate");
-            // A known-length bhttp response (RFC 9292) is framing indicator 1
-            // followed by the status as a varint, here two bytes. The zero
-            // padding reads as an empty header section, content and trailer.
-            let mut bhttp = vec![0u8; payjoin::directory::ENCAPSULATED_MESSAGE_BYTES - overhead];
-            bhttp[..3].copy_from_slice(&[0x01, 0x40 | (status >> 8) as u8, status as u8]);
-            let body = response.encapsulate(&bhttp).expect("response should encapsulate");
+            let body = payjoin_test_utils::ohttp_gateway_status_response(request, status);
             http_response("200 OK", &body)
         })
         .await

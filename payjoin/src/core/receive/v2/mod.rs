@@ -2236,8 +2236,8 @@ pub mod test {
     use bitcoin::{Amount, FeeRate, ScriptBuf, Witness};
     use once_cell::sync::Lazy;
     use payjoin_test_utils::{
-        BoxError, EXAMPLE_URL, ORIGINAL_PSBT, PARSED_ORIGINAL_PSBT, PARSED_PAYJOIN_PROPOSAL,
-        QUERY_PARAMS,
+        ohttp_gateway_status_response, BoxError, EXAMPLE_URL, ORIGINAL_PSBT, PARSED_ORIGINAL_PSBT,
+        PARSED_PAYJOIN_PROPOSAL, QUERY_PARAMS,
     };
 
     use super::*;
@@ -2310,27 +2310,6 @@ pub mod test {
         let inner = persister.inner.lock().expect("Shouldn't be poisoned");
         assert_eq!(&*inner.events, expected_events);
         assert_eq!(inner.is_closed, expected_closed);
-    }
-
-    fn ohttp_response_for(req_body: &[u8], status: http::StatusCode) -> Vec<u8> {
-        let server = payjoin_test_utils::ohttp_server();
-        let (_, probe_response) = server.decapsulate(req_body).expect("request should decapsulate");
-        let response_overhead =
-            probe_response.encapsulate(&[]).expect("probe should encrypt").len();
-
-        let (_, server_response) =
-            server.decapsulate(req_body).expect("request should decapsulate again");
-        let mut bhttp_response =
-            vec![0u8; crate::directory::ENCAPSULATED_MESSAGE_BYTES - response_overhead];
-        bhttp::Message::response(
-            bhttp::StatusCode::try_from(status.as_u16()).expect("status should be valid"),
-        )
-        .write_bhttp(bhttp::Mode::KnownLength, &mut bhttp_response.as_mut_slice())
-        .expect("BHTTP response should encode");
-        let encrypted =
-            server_response.encapsulate(&bhttp_response).expect("response should encrypt");
-        assert_eq!(encrypted.len(), crate::directory::ENCAPSULATED_MESSAGE_BYTES);
-        encrypted
     }
 
     /// Build a native SegWit (P2WPKH) original/payjoin PSBT pair for tests
@@ -3325,7 +3304,7 @@ pub mod test {
             fallback_tx: Some(expected_tx.clone()),
         });
         let (req, ctx) = receiver.create_error_request(EXAMPLE_URL)?;
-        let response = ohttp_response_for(&req.body, http::StatusCode::OK);
+        let response = ohttp_gateway_status_response(&req.body, http::StatusCode::OK.as_u16());
         let persister = InMemoryPersister::<SessionEvent>::default();
 
         let pending_fallback = receiver
@@ -3342,7 +3321,7 @@ pub mod test {
     fn process_error_response_success_without_fallback_closes_session() -> Result<(), BoxError> {
         let receiver = receiver(HasReplyableError { error_reply: mock_err(), fallback_tx: None });
         let (req, ctx) = receiver.create_error_request(EXAMPLE_URL)?;
-        let response = ohttp_response_for(&req.body, http::StatusCode::OK);
+        let response = ohttp_gateway_status_response(&req.body, http::StatusCode::OK.as_u16());
         let persister = InMemoryPersister::<SessionEvent>::default();
 
         let pending_fallback = receiver.process_error_response(&response, ctx).save(&persister)?;
@@ -3361,7 +3340,8 @@ pub mod test {
             fallback_tx: Some(mock_fallback_tx()),
         });
         let (req, ctx) = receiver.create_error_request(EXAMPLE_URL)?;
-        let response = ohttp_response_for(&req.body, http::StatusCode::BAD_REQUEST);
+        let response =
+            ohttp_gateway_status_response(&req.body, http::StatusCode::BAD_REQUEST.as_u16());
         let persister = InMemoryPersister::<SessionEvent>::default();
 
         let err = receiver
@@ -3380,7 +3360,8 @@ pub mod test {
     fn process_error_response_fatal_without_fallback_closes_session() -> Result<(), BoxError> {
         let receiver = receiver(HasReplyableError { error_reply: mock_err(), fallback_tx: None });
         let (req, ctx) = receiver.create_error_request(EXAMPLE_URL)?;
-        let response = ohttp_response_for(&req.body, http::StatusCode::BAD_REQUEST);
+        let response =
+            ohttp_gateway_status_response(&req.body, http::StatusCode::BAD_REQUEST.as_u16());
         let persister = InMemoryPersister::<SessionEvent>::default();
 
         let err = receiver
@@ -3400,7 +3381,10 @@ pub mod test {
             fallback_tx: Some(mock_fallback_tx()),
         });
         let (req, ctx) = receiver.create_error_request(EXAMPLE_URL)?;
-        let response = ohttp_response_for(&req.body, http::StatusCode::INTERNAL_SERVER_ERROR);
+        let response = ohttp_gateway_status_response(
+            &req.body,
+            http::StatusCode::INTERNAL_SERVER_ERROR.as_u16(),
+        );
         let persister = InMemoryPersister::<SessionEvent>::default();
 
         let err = receiver
@@ -3442,7 +3426,10 @@ pub mod test {
     fn directory_server_error_to_poll_is_transient() -> Result<(), BoxError> {
         let receiver = receiver(Initialized {});
         let (req, ctx) = receiver.create_poll_request(EXAMPLE_URL)?;
-        let response = ohttp_response_for(&req.body, http::StatusCode::INTERNAL_SERVER_ERROR);
+        let response = ohttp_gateway_status_response(
+            &req.body,
+            http::StatusCode::INTERNAL_SERVER_ERROR.as_u16(),
+        );
         let persister = InMemoryPersister::<SessionEvent>::default();
 
         let err = receiver
@@ -3509,7 +3496,8 @@ pub mod test {
         };
         let proposal = receiver(PayjoinProposal { psbt_context });
         let (req, ctx) = proposal.create_post_request(EXAMPLE_URL)?;
-        let response = ohttp_response_for(&req.body, http::StatusCode::BAD_REQUEST);
+        let response =
+            ohttp_gateway_status_response(&req.body, http::StatusCode::BAD_REQUEST.as_u16());
         let persister = InMemoryPersister::<SessionEvent>::default();
 
         let err = proposal

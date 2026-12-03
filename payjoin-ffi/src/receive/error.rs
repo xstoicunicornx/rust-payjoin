@@ -431,15 +431,8 @@ mod tests {
         // A response from the directory's gateway that is not valid bhttp is
         // fatal, so the binding error classifies it as fatal.
         let (req, ctx) = receiver.create_poll_request(EXAMPLE_URL).expect("valid poll request");
-        let server = payjoin_test_utils::ohttp_server();
-        let (_, probe) = server.decapsulate(&req.body).expect("request should decapsulate");
-        let overhead = probe.encapsulate(&[]).expect("probe should encapsulate").len();
-        let (_, server_response) =
-            server.decapsulate(&req.body).expect("request should decapsulate");
         // All zeros parse as a bhttp request, which has no response status.
-        let response = server_response
-            .encapsulate(&vec![0u8; ENCAPSULATED_MESSAGE_BYTES - overhead])
-            .expect("response should encapsulate");
+        let response = payjoin_test_utils::ohttp_gateway_response(&req.body, &[]);
         let err = receiver
             .process_response(&response, ctx)
             .save(&persister)

@@ -440,7 +440,9 @@ impl std::error::Error for OhttpKeysError {
 
 #[cfg(test)]
 mod test {
-    use payjoin_test_utils::{KEM, KEY_ID, SYMMETRIC};
+    use payjoin_test_utils::{
+        ohttp_gateway_response, ohttp_gateway_status_response, KEM, KEY_ID, SYMMETRIC,
+    };
 
     use super::*;
 
@@ -478,18 +480,6 @@ mod test {
             .expect("test key config should decode");
         ohttp_encapsulate(&keys, "GET", "https://directory.example/mailbox", None)
             .expect("request should encapsulate")
-    }
-
-    /// Encapsulate `bhttp`, zero-padded, as the directory's gateway would in
-    /// response to `req`.
-    fn gateway_response(req: &[u8], bhttp: &[u8]) -> Vec<u8> {
-        let server = payjoin_test_utils::ohttp_server();
-        let (_, probe) = server.decapsulate(req).expect("request should decapsulate");
-        let overhead = probe.encapsulate(&[]).expect("probe should encapsulate").len();
-        let (_, server_response) = server.decapsulate(req).expect("request should decapsulate");
-        let mut padded = vec![0u8; ENCAPSULATED_MESSAGE_BYTES - overhead];
-        padded[..bhttp.len()].copy_from_slice(bhttp);
-        server_response.encapsulate(&padded).expect("response should encapsulate")
     }
 
     /// A bhttp response with `status` and the given headers.
@@ -530,7 +520,7 @@ mod test {
     fn decapsulated_response_that_is_not_bhttp_is_fatal() {
         let (req, ctx) = request();
         // All zeros parse as a bhttp request, which has no response status.
-        let res = gateway_response(&req, &[]);
+        let res = ohttp_gateway_response(&req, &[]);
         let err = get_res_error(&res, ctx);
         assert!(
             matches!(err, DirectoryResponseError::InvalidBhttp(InvalidBhttpResponse::Bhttp(_))),
@@ -543,7 +533,7 @@ mod test {
     #[test]
     fn decapsulated_response_with_invalid_header_is_fatal() {
         let (req, ctx) = request();
-        let res = gateway_response(&req, &bhttp_response(200, &[("bad name", "value")]));
+        let res = ohttp_gateway_response(&req, &bhttp_response(200, &[("bad name", "value")]));
         let err = get_res_error(&res, ctx);
         assert!(
             matches!(err, DirectoryResponseError::InvalidBhttp(InvalidBhttpResponse::Http(_))),
@@ -557,7 +547,7 @@ mod test {
     fn decapsulated_response_status_decides_fatality() {
         for (status, fatal) in [(404, true), (500, false), (503, false), (302, false)] {
             let (req, ctx) = request();
-            let res = gateway_response(&req, &bhttp_response(status, &[]));
+            let res = ohttp_gateway_status_response(&req, status);
             let err = get_res_error(&res, ctx);
             assert!(
                 matches!(err, DirectoryResponseError::UnexpectedStatusCode(s) if s.as_u16() == status),
@@ -571,7 +561,7 @@ mod test {
     #[test]
     fn decapsulated_response_with_expected_status_is_accepted() {
         let (req, ctx) = request();
-        let res = gateway_response(&req, &bhttp_response(202, &[]));
+        let res = ohttp_gateway_status_response(&req, 202);
         assert_eq!(process_get_res(&res, ctx).expect("202 should be accepted"), None);
     }
 }
