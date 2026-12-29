@@ -31,13 +31,8 @@ explains how to check the ones in your `node_modules`.
 
 ### Install
 
-These bindings are not on npm yet; the `payjoin-rn` package there holds
-older versions, published separately. Install the tarball attached to the
-[GitHub release](https://github.com/payjoin/rust-payjoin/releases) of the
-version you want:
-
 ```shell
-npm install ./payjoin-rn-<version>.tgz
+npm install payjoin-rn
 ```
 
 ### Import

@@ -95,8 +95,7 @@ environment, and allow `payjoin-ffi-*` in the repository's tag rules.
    tests every language, then pauses five publish jobs on the `release`
    environment. Approve the pending deployment once; it covers all five
    jobs. Each registry is published with OIDC from the tested
-   artifacts, except PyPI and React Native's npm package, whose publish
-   steps are disabled.
+   artifacts, except PyPI, whose publish step is disabled.
 5. Once the builds pass, without waiting for the approval or the
    registries, the run creates the GitHub release from the tested
    artifacts. It attaches the wheels, both npm tarballs, NuGet package,

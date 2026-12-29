@@ -15,9 +15,8 @@ The React Native workflow builds Android on Linux and both platforms on
 macOS, and typechecks the generated bindings. On a release, it packs the
 tarball on macOS with `contrib/pack.sh` from the native workflow's
 libraries and checks that the tarball carries them byte for byte. The
-publishing job attests the tarball. Its npm publish step is disabled for
-now, so a release attaches the tarball to the GitHub release without
-publishing it to npm.
+publishing job attests the tarball and publishes it through npm trusted
+publishing in the `release` environment.
 
 The shared GitHub release includes the tarball and the libraries in it,
 listed in `SHA256SUMS`. Verify the registry version, its provenance

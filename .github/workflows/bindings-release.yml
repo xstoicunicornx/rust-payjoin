@@ -3,11 +3,11 @@ name: Release language bindings
 # Pushing a signed `payjoin-ffi-<version>` tag verifies the tag and the
 # shared binding version, builds the native libraries once, runs every
 # language's build, package and smoke checks at that commit, then
-# attests the Python wheels and the React Native tarball and publishes
-# JavaScript, C#, and Dart through the `release` environment (required
-# reviewer) with keyless OIDC. Alongside the publishes, it cuts one
-# GitHub release holding every package and native library from the same
-# tested build, independent of the registries' outcome.
+# attests the Python wheels and publishes JavaScript, React Native, C#,
+# and Dart through the `release` environment (required reviewer) with
+# keyless OIDC. Alongside the publishes, it cuts one GitHub release
+# holding every package and native library from the same tested build,
+# independent of the registries' outcome.
 #
 # Each registry has its own publish job. All five wait on every language
 # build, so they reach the environment gate together and one approval
@@ -234,9 +234,6 @@ jobs:
         with:
           subject-path: ${{ steps.locate.outputs.tarball }}
       - name: Publish to npmjs.com
-        # Not published yet: the release attests the tarball and attaches
-        # it to the GitHub release only.
-        if: false
         env:
           TARBALL: ${{ steps.locate.outputs.tarball }}
           # Pre-releases go to the `next` dist-tag so `npm install payjoin-rn`
